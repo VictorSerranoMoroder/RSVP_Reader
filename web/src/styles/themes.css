@@ -1,0 +1,113 @@
+/*
+ * Theme tokens (FR-THM-03, FR-THM-04). Every theme defines:
+ *   --background --surface --text --text-muted --accent --border
+ * plus helpers: --surface-2 (raised), --accent-text (text on accent),
+ * --danger, --focus, --shadow.
+ * Contrast is checked by test/themes.test.js (FR-THM-05).
+ */
+
+:root,
+[data-theme='day'] {
+  color-scheme: light;
+  --background: #fbfbf8;
+  --surface: #ffffff;
+  --surface-2: #f1f1ed;
+  --text: #1b1b1a;
+  --text-muted: #5b5b57;
+  --accent: #c8322a;
+  --accent-text: #ffffff;
+  --border: #dedcd5;
+  --danger: #b3261e;
+  --focus: #1f5fd1;
+  --shadow: 0 1px 2px rgb(0 0 0 / 6%), 0 8px 24px rgb(0 0 0 / 8%);
+}
+
+[data-theme='night'] {
+  color-scheme: dark;
+  --background: #1d1e21;
+  --surface: #26272b;
+  --surface-2: #303136;
+  --text: #d6d6d2;
+  --text-muted: #a3a39e;
+  --accent: #ff7b6b;
+  --accent-text: #1d1e21;
+  --border: #3c3d42;
+  --danger: #ff8a80;
+  --focus: #8ab4ff;
+  --shadow: 0 1px 2px rgb(0 0 0 / 30%), 0 8px 24px rgb(0 0 0 / 35%);
+}
+
+[data-theme='oled'] {
+  color-scheme: dark;
+  --background: #000000;
+  --surface: #0e0e0e;
+  --surface-2: #1a1a1a;
+  --text: #c9c9c6;
+  --text-muted: #949490;
+  --accent: #ff5c4d;
+  --accent-text: #000000;
+  --border: #2a2a2a;
+  --danger: #ff8a80;
+  --focus: #8ab4ff;
+  --shadow: none;
+}
+
+[data-theme='sepia'] {
+  color-scheme: light;
+  --background: #f4ecd8;
+  --surface: #faf4e4;
+  --surface-2: #ece1c6;
+  --text: #3b2e20;
+  --text-muted: #6a5640;
+  --accent: #b23c17;
+  --accent-text: #fffaf0;
+  --border: #dccfae;
+  --danger: #9e2a1c;
+  --focus: #1f5fd1;
+  --shadow: 0 1px 2px rgb(60 40 10 / 8%), 0 8px 24px rgb(60 40 10 / 10%);
+}
+
+[data-theme='paper'] {
+  color-scheme: light;
+  --background: #efefec;
+  --surface: #f8f8f6;
+  --surface-2: #e4e4e0;
+  --text: #111111;
+  --text-muted: #474745;
+  --accent: #7a1f1f;
+  --accent-text: #ffffff;
+  --border: #c9c9c4;
+  --danger: #7a1f1f;
+  --focus: #111111;
+  --shadow: none;
+}
+
+[data-theme='dusk'] {
+  color-scheme: dark;
+  --background: #231a12;
+  --surface: #2e2218;
+  --surface-2: #3a2b1e;
+  --text: #f1c27d;
+  --text-muted: #c99c5e;
+  --accent: #ff8f4a;
+  --accent-text: #231a12;
+  --border: #4a3725;
+  --danger: #ff9e80;
+  --focus: #ffd59a;
+  --shadow: 0 1px 2px rgb(0 0 0 / 30%), 0 8px 24px rgb(0 0 0 / 35%);
+}
+
+[data-theme='contrast'] {
+  color-scheme: dark;
+  --background: #000000;
+  --surface: #000000;
+  --surface-2: #1a1a1a;
+  --text: #ffffff;
+  --text-muted: #f0f0f0;
+  --accent: #ffd600;
+  --accent-text: #000000;
+  --border: #ffffff;
+  --danger: #ff9b9b;
+  --focus: #00e5ff;
+  --shadow: none;
+}

@@ -1,0 +1,21 @@
+# Adds Caddy with automatic HTTPS in front of RSVP Reader.
+#   docker compose -f docker-compose.yml -f docs/docker-compose.caddy.yml up -d
+# Also set TRUSTED_PROXIES=172.16.0.0/12 in .env, and edit docs/Caddyfile with your domain.
+services:
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./docs/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - app
+
+volumes:
+  caddy-data:
+  caddy-config:

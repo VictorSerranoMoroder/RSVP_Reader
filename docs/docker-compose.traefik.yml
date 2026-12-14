@@ -1,0 +1,33 @@
+# Adds Traefik v3 with Let's Encrypt in front of RSVP Reader.
+#   docker compose -f docker-compose.yml -f docs/docker-compose.traefik.yml up -d
+# Set in .env: DOMAIN=reader.example.com, ACME_EMAIL=you@example.com, TRUSTED_PROXIES=172.16.0.0/12
+services:
+  traefik:
+    image: traefik:v3
+    restart: unless-stopped
+    command:
+      - --providers.docker=true
+      - --providers.docker.exposedbydefault=false
+      - --entrypoints.web.address=:80
+      - --entrypoints.web.http.redirections.entrypoint.to=websecure
+      - --entrypoints.websecure.address=:443
+      - --certificatesresolvers.le.acme.email=${ACME_EMAIL:?set ACME_EMAIL}
+      - --certificatesresolvers.le.acme.storage=/letsencrypt/acme.json
+      - --certificatesresolvers.le.acme.tlschallenge=true
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - traefik-acme:/letsencrypt
+
+  app:
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.rsvp.rule=Host(`${DOMAIN:?set DOMAIN}`)
+      - traefik.http.routers.rsvp.entrypoints=websecure
+      - traefik.http.routers.rsvp.tls.certresolver=le
+      - traefik.http.services.rsvp.loadbalancer.server.port=8080
+
+volumes:
+  traefik-acme:

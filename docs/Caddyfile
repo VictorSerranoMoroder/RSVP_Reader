@@ -1,0 +1,14 @@
+# Caddy reverse proxy for RSVP Reader with automatic HTTPS (Let's Encrypt).
+# Replace reader.example.com with your domain; its DNS must point to this server.
+reader.example.com {
+	encode zstd gzip
+
+	# Allow uploads up to MAX_UPLOAD_MB (default 200 MB) plus some overhead.
+	request_body {
+		max_size 210MB
+	}
+
+	# Caddy sets X-Forwarded-For / X-Forwarded-Proto / X-Forwarded-Host.
+	# Set TRUSTED_PROXIES in .env to the network Caddy connects from.
+	reverse_proxy app:8080
+}
