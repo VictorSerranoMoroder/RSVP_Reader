@@ -3,6 +3,7 @@ import path from 'node:path';
 import { processPdf } from './pdf.js';
 import { processEpub, imageType } from './epub.js';
 import { CHUNK_SIZE } from './tokenize.js';
+import { processArticleHtml } from './article.js';
 
 async function shrinkCover(buf) {
   try {
@@ -28,7 +29,8 @@ async function shrinkCover(buf) {
  */
 export async function processBook({ format, filePath, outDir }) {
   const data = await fs.readFile(filePath);
-  const result = format === 'pdf' ? await processPdf(data) : await processEpub(data);
+  const result =
+    format === 'pdf' ? await processPdf(data) : format === 'article' ? processArticleHtml(data.toString('utf8')) : await processEpub(data);
 
   const contentDir = path.join(outDir, 'content');
   await fs.rm(contentDir, { recursive: true, force: true });

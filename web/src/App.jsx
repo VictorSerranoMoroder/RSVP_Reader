@@ -13,6 +13,8 @@ import SettingsPage from './pages/SettingsPage.jsx';
 import AdminUsersPage from './pages/AdminUsersPage.jsx';
 import AdminAuditPage from './pages/AdminAuditPage.jsx';
 import ReaderPage from './reader/ReaderPage.jsx';
+import ArticlePage from './pages/ArticlePage.jsx';
+import CalibrePage from './pages/CalibrePage.jsx';
 import { ProgressSync } from './reader/progress.js';
 
 export default function App() {
@@ -107,6 +109,9 @@ function Routes({ path, user }) {
   if ((m = match('/read/:id', path))) return <ReaderPage key={m.id} bookId={m.id} />;
   let page;
   if (path === '/' || path === '/library') page = <LibraryPage />;
+  else if (path === '/add') page = <LibraryPage key={location.search} initialUrl={new URLSearchParams(location.search).get('url') || null} />;
+  else if (path === '/calibre') page = <CalibrePage key={location.search} />;
+  else if ((m = match('/article/:id', path))) page = <ArticlePage key={m.id} bookId={m.id} />;
   else if (path === '/settings') page = <SettingsPage />;
   else if (user.role === 'admin' && path === '/admin') page = <AdminUsersPage />;
   else if (user.role === 'admin' && path === '/admin/audit') page = <AdminAuditPage />;

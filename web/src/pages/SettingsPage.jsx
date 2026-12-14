@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api } from '../lib/api.js';
 import { useAuth, usePrefs, useToast } from '../lib/context.jsx';
 import { t, errorText, formatDate, formatDuration, formatNumber } from '../i18n/index.js';
@@ -30,6 +30,11 @@ export default function SettingsPage() {
           </h2>
           <HapticOptions />
         </section>
+        <section className="card" aria-labelledby="s-articles">
+          <h2 id="s-articles">{t('settings.articles')}</h2>
+          <ArticleOptions prefs={prefs} setPrefs={setPrefs} />
+          <Bookmarklet />
+        </section>
         <section className="card" aria-labelledby="s-account">
           <h2 id="s-account">{t('settings.account')}</h2>
           <p className="muted">{t('settings.signedInAs', { username: user.username })}</p>
@@ -39,6 +44,53 @@ export default function SettingsPage() {
           <Sessions />
         </section>
       </div>
+    </div>
+  );
+}
+
+function Toggle({ label, hint, checked, onChange }) {
+  const id = `t-${label.replace(/\W+/g, '-')}`;
+  return (
+    <div className="toggle-row">
+      <label htmlFor={id}>
+        {label}
+        {hint && <span className="hint">{hint}</span>}
+      </label>
+      <input id={id} type="checkbox" role="switch" className="switch" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+    </div>
+  );
+}
+
+function ArticleOptions({ prefs, setPrefs }) {
+  return (
+    <div className="stack">
+      <Toggle
+        label={t('settings.keepCaptions')}
+        hint={t('settings.keepCaptionsHint')}
+        checked={prefs.articleKeepCaptions}
+        onChange={(v) => setPrefs({ articleKeepCaptions: v })}
+      />
+      <Toggle label={t('settings.removeEmoji')} checked={prefs.articleRemoveEmoji} onChange={(v) => setPrefs({ articleRemoveEmoji: v })} />
+      <Toggle label={t('settings.autoArchive')} checked={prefs.autoArchiveArticles} onChange={(v) => setPrefs({ autoArchiveArticles: v })} />
+    </div>
+  );
+}
+
+/** Bookmarklet (FR-ART-03). React blocks javascript: URLs, so the link is set on the DOM node. */
+function Bookmarklet() {
+  const ref = useRef(null);
+  useEffect(() => {
+    const code = `javascript:(function(){location.href=${JSON.stringify(location.origin + '/share-target?url=')}+encodeURIComponent(location.href)})()`;
+    ref.current?.setAttribute('href', code);
+  }, []);
+  return (
+    <div className="mt">
+      <h3>{t('addUrl.bookmarklet')}</h3>
+      <p className="muted small">{t('addUrl.bookmarkletText')}</p>
+      <a ref={ref} className="btn bookmarklet" onClick={(e) => e.preventDefault()} draggable="true">
+        {t('addUrl.bookmarkletLink')}
+      </a>
+      <p className="muted small mt">{t('addUrl.shareHint')}</p>
     </div>
   );
 }

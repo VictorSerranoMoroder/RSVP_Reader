@@ -1,6 +1,7 @@
 import { Worker } from 'node:worker_threads';
 import path from 'node:path';
 import fs from 'node:fs/promises';
+import { applyAnchors } from '../lib/relocate.js';
 
 const WORKER_URL = new URL('./worker.js', import.meta.url);
 const JOB_TIMEOUT_MS = 10 * 60_000;
@@ -75,7 +76,7 @@ export class ProcessingQueue {
       msg = { ok: false, error: String(err?.message || err) };
     }
     // The book may have been deleted while it was processing.
-    const still = await this.db.get('SELECT id, title, author, original_filename FROM books WHERE id = ?', [bookId]);
+    const still = await this.db.get('SELECT id, title, author, language, original_filename, source_type, progress_anchor FROM books WHERE id = ?', [bookId]);
     if (!still) {
       await this.storage.removeBook(bookId).catch(() => {});
       return;
@@ -91,15 +92,25 @@ export class ProcessingQueue {
       return;
     }
     const r = msg.result;
-    // Keep a title/author the user already edited during processing.
-    const placeholder = titleFromFilename(still.original_filename);
-    const title = still.title === placeholder && r.title ? r.title : still.title;
-    const author = still.author ? still.author : r.author;
+    let title = still.title;
+    let author = still.author;
+    let language = r.language || still.language;
+    if ((still.source_type || 'upload') === 'upload') {
+      // Keep a title/author the user already edited during processing.
+      const placeholder = titleFromFilename(still.original_filename);
+      title = still.title === placeholder && r.title ? r.title : still.title;
+      author = still.author ? still.author : r.author;
+    } else {
+      // Calibre and web items: their own metadata is more accurate than the file's (FR-CAL-13).
+      language = still.language || r.language;
+    }
     const status = r.noText ? 'no_text' : 'ready';
     const errorMessage = r.noText
       ? book.format === 'pdf'
         ? 'No text layer (scanned PDF)'
-        : 'No readable text found in this book'
+        : book.format === 'article'
+          ? 'No readable text found in this article'
+          : 'No readable text found in this book'
       : null;
     let coverPath = book.cover_path;
     if (r.coverFile && !book.cover_path) coverPath = r.coverFile;
@@ -115,9 +126,18 @@ export class ProcessingQueue {
       await t.run(
         `UPDATE books SET status = ?, error_message = ?, title = ?, author = ?, language = ?, word_count = ?,
            chunk_size = ?, cover_path = ?, updated_at = ? WHERE id = ?`,
-        [status, errorMessage, title, author, r.language, r.wordCount, r.chunkSize, coverPath, now, bookId],
+        [status, errorMessage, title, author, language, r.wordCount, r.chunkSize, coverPath, now, bookId],
       );
     });
+    if (still.progress_anchor) {
+      if (status === 'ready') {
+        await applyAnchors(this.db, this.storage, bookId, still.progress_anchor).catch((err) =>
+          this.log.warn({ err, bookId }, 'could not move reading positions'),
+        );
+      }
+      await this.db.run('UPDATE books SET progress_anchor = NULL WHERE id = ?', [bookId]);
+    }
+    this.onProcessed?.(bookId, status);
     if (r.coverFile && coverPath !== r.coverFile) {
       // The user uploaded their own cover while the book was processing.
       await fs.rm(path.join(outDir, r.coverFile), { force: true }).catch(() => {});

@@ -62,5 +62,7 @@ export function errorText(err) {
   const key = `errors.${code}`;
   const v = t(key, { min: err?.body?.minLength ?? 10, max: err?.body?.max ?? '' });
   if (v !== key) return v;
+  // Server messages for errors without their own UI text (they are plain English).
+  if (err?.body?.message && err.status >= 400 && err.status < 500) return err.body.message;
   return t('errors.unknown');
 }

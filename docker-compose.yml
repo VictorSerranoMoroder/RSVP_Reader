@@ -1,6 +1,9 @@
 # RSVP Reader – start with:  docker compose up -d
 # Optional PostgreSQL:       docker compose --profile postgres up -d
 #                            (and set DATABASE_URL in .env, see .env.example)
+# Optional page renderer:    docker compose --profile renderer up -d
+#                            (and set RENDERER_URL=http://renderer:3000 in .env)
+# Calibre in the same project: see docs/docker-compose.calibre.yml
 services:
   app:
     image: ${RSVP_IMAGE:-rsvp-reader:latest}
@@ -16,6 +19,9 @@ services:
       - "${HOST_PORT:-8080}:8080"
     volumes:
       - rsvp-data:/data
+    networks:
+      - default
+      - renderer-internal
     depends_on:
       postgres:
         condition: service_healthy
@@ -36,6 +42,35 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
+
+  # Headless Chromium for JavaScript-only pages (FR-ART-15). Optional, never part
+  # of the app image. Needs about 300–500 MB RAM. No published ports: it sits on
+  # an internal network shared only with the app, and has its own egress
+  # network for fetching pages. Every request it makes goes through the same
+  # private-address checks as the app (FR-ART-12).
+  renderer:
+    image: ${RSVP_RENDERER_IMAGE:-rsvp-reader-renderer:latest}
+    build:
+      context: .
+      dockerfile: renderer/Dockerfile
+    profiles: ["renderer"]
+    restart: unless-stopped
+    init: true
+    ipc: host
+    mem_limit: 1g
+    environment:
+      PORT: 3000
+    networks:
+      - renderer-internal
+      - renderer-egress
+
+networks:
+  default:
+  # Only the app and the renderer are attached; no internet access.
+  renderer-internal:
+    internal: true
+  # Outbound access for the renderer only.
+  renderer-egress:
 
 volumes:
   rsvp-data:

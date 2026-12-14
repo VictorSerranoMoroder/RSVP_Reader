@@ -1,0 +1,47 @@
+# Example: Calibre's content server in the same Compose project as RSVP Reader.
+#
+#   docker compose -f docker-compose.yml -f docs/docker-compose.calibre.yml up -d
+#
+# Option A (below, active): a plain `calibre-server` process. Put your Calibre
+# library folder (the one containing metadata.db) at ./calibre-library, or
+# change the volume. In RSVP Reader → Calibre → Add connection, use
+#     http://calibre:8080
+# (the service name on the shared Compose network; no ports need publishing).
+#
+# Option B: the linuxserver/calibre desktop image. There the content server
+# listens on port 8081 (8080 is the desktop UI), so the base URL is
+#     http://calibre:8081
+# Enable it in Calibre: Preferences → Sharing over the net → "Run server
+# automatically when calibre starts".
+#
+# Private addresses like these are allowed for Calibre connections; loopback
+# addresses (127.0.0.1, localhost) are limited to admins. Note that
+# calibre-web is a different app and does NOT provide the content server API.
+services:
+  calibre:
+    image: lscr.io/linuxserver/calibre:latest
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "-c"]
+    # Users for the server can be added with:
+    #   docker compose exec calibre calibre-server --userdb /config/users.sqlite --manage-users
+    # then add --enable-auth (Digest by default; RSVP Reader supports Digest and Basic).
+    command:
+      - >
+        exec /opt/calibre/calibre-server --port 8080 --listen-on 0.0.0.0
+        --userdb /config/users.sqlite /library
+    volumes:
+      - ./calibre-library:/library
+      - calibre-config:/config
+
+  # Option B instead of the service above:
+  # calibre:
+  #   image: lscr.io/linuxserver/calibre:latest
+  #   restart: unless-stopped
+  #   environment: { PUID: "1000", PGID: "1000", TZ: Etc/UTC }
+  #   volumes:
+  #     - calibre-config:/config
+  #   ports:
+  #     - "8180:8080"   # desktop UI for setup, optional
+
+volumes:
+  calibre-config:

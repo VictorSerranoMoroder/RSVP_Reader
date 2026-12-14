@@ -17,6 +17,8 @@ import {
   MIME,
   contentDisposition,
 } from '../lib/books.js';
+import { loadPrefs } from '../lib/preferences.js';
+import { scheduleProgressSync } from '../calibre/service.js';
 
 const MAX_CONTENT_COUNT = 5000;
 const MAX_COVER_BYTES = 10 * 1024 * 1024;
@@ -58,6 +60,10 @@ export default async function bookRoutes(app) {
       const a = cleanText(body.author, 300);
       if (a === undefined) throw badRequest('invalid_author', 'Invalid author');
       changes.author = a || null;
+    }
+    if ('archived' in body) {
+      if (typeof body.archived !== 'boolean') throw badRequest('invalid_archived', 'archived must be true or false');
+      changes.archived = body.archived ? 1 : 0;
     }
     if ('tags' in body) {
       if (!Array.isArray(body.tags)) throw badRequest('invalid_tags', 'Tags must be a list');
@@ -102,7 +108,7 @@ export default async function bookRoutes(app) {
     const file = path.join(storage.bookDir(book.id), book.file_path);
     const stat = await fsp.stat(file).catch(() => null);
     if (!stat) throw notFound('File not found');
-    reply.header('Content-Type', MIME[book.format]);
+    reply.header('Content-Type', book.format === 'article' ? 'text/html; charset=utf-8' : MIME[book.format]);
     reply.header('Content-Length', String(stat.size));
     reply.header('Content-Disposition', contentDisposition(book.original_filename));
     reply.header('Cache-Control', 'private, no-store');
@@ -226,6 +232,13 @@ export default async function bookRoutes(app) {
       [req.user.id, book.id, wordIndex, percent, chapterTitle, finished, addTime, addWords, now],
     );
     const p = await db.get('SELECT * FROM reading_progress WHERE user_id = ? AND book_id = ?', [req.user.id, book.id]);
+    // Archive finished articles automatically when the owner asked for it (FR-ART-35).
+    if (finished && !(existing && Number(existing.finished)) && book.item_type === 'article' && book.owner_id === req.user.id) {
+      const prefs = await loadPrefs(db, req.user.id);
+      if (prefs.autoArchiveArticles) await db.run('UPDATE books SET archived = 1 WHERE id = ?', [book.id]);
+    }
+    // Optional reading % sync back to Calibre (FR-CAL-14).
+    if (book.source_type === 'calibre' && book.owner_id === req.user.id) scheduleProgressSync(app, book, percent, !!finished);
     return serializeProgress(p);
   });
 

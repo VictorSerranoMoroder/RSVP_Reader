@@ -8,6 +8,7 @@ import { isUuid } from './storage.js';
 import { storageUsed } from './users.js';
 import { audit } from './audit.js';
 import { titleFromFilename } from '../processing/queue.js';
+import { captureAnchors } from './relocate.js';
 
 export function serializeBook(b, p) {
   return {
@@ -26,8 +27,41 @@ export function serializeBook(b, p) {
     tags: safeJson(b.tags, []),
     createdAt: Number(b.created_at),
     updatedAt: Number(b.updated_at),
+    itemType: b.item_type || 'book',
+    sourceType: b.source_type || 'upload',
+    source: serializeSource(b),
+    publishedAt: b.published_at != null ? Number(b.published_at) : null,
+    archived: !!Number(b.archived || 0),
+    series: b.series ?? null,
+    seriesIndex: b.series_index != null ? Number(b.series_index) : null,
+    description: b.description ?? null,
     progress: p && p.p_updated_at != null ? serializeProgress(p) : null,
   };
+}
+
+function serializeSource(b) {
+  const ref = safeJson(b.source_ref, null);
+  if (!ref) return null;
+  if (b.source_type === 'calibre') {
+    return {
+      connectionId: ref.connection_id,
+      libraryId: ref.library_id,
+      calibreBookId: ref.calibre_book_id,
+      format: ref.format,
+      calibreLastModified: ref.calibre_last_modified ?? null,
+    };
+  }
+  if (b.source_type === 'url' || b.source_type === 'paste') {
+    return {
+      originalUrl: ref.original_url ?? null,
+      normalizedUrl: ref.normalized_url ?? null,
+      canonicalUrl: ref.canonical_url ?? null,
+      siteName: ref.site_name ?? null,
+      fetchedAt: ref.fetched_at ?? null,
+      extractionConfidence: ref.extraction_confidence ?? null,
+    };
+  }
+  return null;
 }
 
 export function serializeProgress(p) {
@@ -45,7 +79,7 @@ export function serializeProgress(p) {
   };
 }
 
-function safeJson(s, fallback) {
+export function safeJson(s, fallback) {
   try {
     return s ? JSON.parse(s) : fallback;
   } catch {
@@ -178,35 +212,9 @@ export async function handleUpload(app, req, ownerId) {
         if (part.file.truncated) {
           throw new HttpError(413, 'file_too_large', `File is larger than the ${config.maxUploadMb} MB limit`);
         }
-        const { size } = await fsp.stat(tmp);
-        if (size === 0) throw badRequest('empty_file', 'The file is empty');
-        const format = await detectBookType(tmp, size);
-        if (!format) throw new HttpError(415, 'unsupported_type', 'Only PDF and EPUB files are supported');
-        if (owner.storage_quota_bytes != null) {
-          const used = await storageUsed(db, ownerId);
-          if (used + size > Number(owner.storage_quota_bytes)) {
-            throw new HttpError(413, 'quota_exceeded', 'This upload would go over the storage quota', {
-              quotaBytes: Number(owner.storage_quota_bytes),
-              usedBytes: used,
-            });
-          }
-        }
-        const id = crypto.randomUUID();
-        const dir = storage.bookDir(id);
-        await fsp.mkdir(dir, { recursive: true });
-        const fileName = `original.${format}`;
-        await fsp.rename(tmp, path.join(dir, fileName));
-        const now = Date.now();
-        await db.run(
-          `INSERT INTO books (id, owner_id, title, author, language, format, original_filename, file_path, file_size,
-             cover_path, status, error_message, word_count, chunk_size, tags, created_at, updated_at)
-           VALUES (?, ?, ?, NULL, NULL, ?, ?, ?, ?, NULL, 'processing', NULL, 0, 0, '[]', ?, ?)`,
-          [id, ownerId, titleFromFilename(filename), format, filename, fileName, size, now, now],
-        );
-        queue.enqueue(id);
-        const row = await db.get('SELECT * FROM books WHERE id = ?', [id]);
+        const row = await storeBookFile(app, { owner, tmpPath: tmp, filename });
         books.push(serializeBook(row, null));
-        req.log.info({ bookId: id, ownerId, format, size }, 'book uploaded');
+        req.log.info({ bookId: row.id, ownerId, format: row.format, size: Number(row.file_size) }, 'book uploaded');
       } catch (err) {
         await fsp.rm(tmp, { force: true }).catch(() => {});
         if (err instanceof HttpError) {
@@ -232,6 +240,136 @@ export async function handleUpload(app, req, ownerId) {
   }
   if (!any) throw badRequest('no_file', 'No file was uploaded');
   return { books, errors };
+}
+
+async function checkQuota(db, owner, size, replacing = 0) {
+  if (owner.storage_quota_bytes == null) return;
+  const used = (await storageUsed(db, owner.id)) - replacing;
+  if (used + size > Number(owner.storage_quota_bytes)) {
+    throw new HttpError(413, 'quota_exceeded', 'This would go over the storage quota', {
+      quotaBytes: Number(owner.storage_quota_bytes),
+      usedBytes: used,
+    });
+  }
+}
+
+const ITEM_FIELDS = ['item_type', 'source_type', 'source_ref', 'source_key', 'published_at', 'series', 'series_index', 'description', 'language'];
+
+/**
+ * Store a downloaded/uploaded PDF or EPUB as a library item and queue it for
+ * processing (FR-LIB-03…07). The file at `tmpPath` is moved, or removed on error.
+ * With `replace` (a books row), the existing item gets the new file and keeps
+ * its id, progress (moved by text matching, FR-CAL-17) and bookmarks.
+ * `info` may hold title, author, tags[], cover (Buffer) and ITEM_FIELDS.
+ */
+export async function storeBookFile(app, { owner, tmpPath, filename, info = {}, replace = null }) {
+  const { db, storage, queue, config } = app;
+  try {
+    const { size } = await fsp.stat(tmpPath);
+    if (size === 0) throw badRequest('empty_file', 'The file is empty');
+    if (size > config.maxUploadMb * 1024 * 1024) {
+      throw new HttpError(413, 'file_too_large', `File is larger than the ${config.maxUploadMb} MB limit`);
+    }
+    const format = await detectBookType(tmpPath, size);
+    if (!format) throw new HttpError(415, 'unsupported_type', 'Only PDF and EPUB files are supported');
+    await checkQuota(db, owner, size, replace ? Number(replace.file_size) : 0);
+    const id = replace ? replace.id : crypto.randomUUID();
+    const dir = storage.bookDir(id);
+    await fsp.mkdir(dir, { recursive: true });
+    const fileName = `original.${format}`;
+    if (replace?.file_path && replace.file_path !== fileName) await fsp.rm(path.join(dir, replace.file_path), { force: true });
+    await fsp.rename(tmpPath, path.join(dir, fileName));
+    let coverName = null;
+    if (info.cover) coverName = await saveCover(storage, id, info.cover);
+    const now = Date.now();
+    const title = info.title || titleFromFilename(filename);
+    const extra = Object.fromEntries(ITEM_FIELDS.filter((k) => info[k] !== undefined).map((k) => [k, info[k]]));
+    if (replace) {
+      const anchor = await captureAnchors(db, storage, replace);
+      const sets = {
+        title,
+        author: info.author ?? replace.author,
+        format,
+        original_filename: filename,
+        file_path: fileName,
+        file_size: size,
+        status: 'processing',
+        error_message: null,
+        progress_anchor: anchor,
+        updated_at: now,
+        ...(info.tags ? { tags: JSON.stringify(info.tags) } : {}),
+        ...(coverName ? { cover_path: coverName } : {}),
+        ...extra,
+      };
+      const keys = Object.keys(sets);
+      await db.run(`UPDATE books SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`, [...keys.map((k) => sets[k]), id]);
+      if (coverName && replace.cover_path && replace.cover_path !== coverName) {
+        await fsp.rm(storage.bookFile(id, replace.cover_path), { force: true }).catch(() => {});
+      }
+    } else {
+      const cols = {
+        id,
+        owner_id: owner.id,
+        title,
+        author: info.author ?? null,
+        language: null,
+        format,
+        original_filename: filename,
+        file_path: fileName,
+        file_size: size,
+        cover_path: coverName,
+        status: 'processing',
+        error_message: null,
+        word_count: 0,
+        chunk_size: 0,
+        tags: JSON.stringify(info.tags || []),
+        created_at: now,
+        updated_at: now,
+        ...extra,
+      };
+      const keys = Object.keys(cols);
+      await db.run(`INSERT INTO books (${keys.join(', ')}) VALUES (${keys.map(() => '?').join(', ')})`, keys.map((k) => cols[k]));
+    }
+    queue.enqueue(id);
+    return db.get('SELECT * FROM books WHERE id = ?', [id]);
+  } finally {
+    await fsp.rm(tmpPath, { force: true }).catch(() => {});
+  }
+}
+
+/** Save cover image bytes for a book (shrunk to a 600px JPEG when possible). Returns the file name or null. */
+export async function saveCover(storage, bookId, buf) {
+  if (!buf || !imageTypeOf(buf)) return null;
+  let data = buf;
+  let ext = imageTypeOf(buf).ext;
+  try {
+    const { loadImage, createCanvas } = await import('@napi-rs/canvas');
+    const img = await loadImage(buf);
+    if (img.width > 600 || ext !== 'jpg') {
+      const width = Math.min(600, img.width);
+      const height = Math.round((img.height * width) / img.width);
+      if (width && height) {
+        const canvas = createCanvas(width, height);
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, width, height);
+        ctx.drawImage(img, 0, 0, width, height);
+        data = Buffer.from(await canvas.encode('jpeg', 82));
+        ext = 'jpg';
+      }
+    }
+  } catch {
+    // Keep the original bytes.
+  }
+  const name = `cover-${crypto.randomBytes(4).toString('hex')}.${ext}`;
+  await fsp.mkdir(storage.bookDir(bookId), { recursive: true });
+  await fsp.writeFile(storage.bookFile(bookId, name), data);
+  return name;
+}
+
+/** The user's item that came from `sourceKey`, if any (FR-CAL-15, FR-ART-07). */
+export async function findBySourceKey(db, ownerId, sourceKey) {
+  return db.get('SELECT * FROM books WHERE owner_id = ? AND source_key = ? ORDER BY created_at LIMIT 1', [ownerId, sourceKey]);
 }
 
 export async function deleteBook(app, bookId) {

@@ -5,6 +5,10 @@ time, at a fixed point on the screen, with the anchor letter of every word in th
 never move.
 
 - Private library per user, with reading progress synced between devices.
+- **Calibre integration:** browse and search your Calibre content server, import books with their metadata,
+  check for updated files, optionally write reading progress back to a Calibre column.
+- **Web articles:** add any page by URL (or the share menu / a bookmarklet); clutter is removed and the clean
+  text is read like a book.
 - Works on phones, tablets and desktops; installable as a PWA.
 - Speed dial, tap zones (previous phrase / play-pause / next phrase), press-and-hold to pause, keyboard shortcuts.
 - Day, Night, OLED Black, Sepia, Paper / E-ink, Dusk and High Contrast themes; serif, sans-serif and
@@ -24,7 +28,9 @@ never move.
 6. [Backup and restore](#backup-and-restore)
 7. [Using PostgreSQL](#using-postgresql)
 8. [Using the reader](#using-the-reader)
-9. [Development](#development)
+9. [Calibre](#calibre)
+10. [Articles from the web](#articles-from-the-web)
+11. [Development](#development)
 
 ---
 
@@ -119,6 +125,14 @@ secrets:
 | `LOGIN_MAX_FAILURES`     | `5`                     | Failed sign-ins before a lockout (lockout doubles each time)         |
 | `COOKIE_SECURE`          | `auto`                  | `Secure` cookie flag: `auto`, `true` or `false`                     |
 | `PROCESSING_CONCURRENCY` | `1`                     | Books processed in parallel                                         |
+| `ENCRYPTION_KEY`         | *(empty)*               | 32-byte base64 key (`openssl rand -base64 32`) encrypting stored Calibre passwords; required to save a password |
+| `ALLOW_USER_CALIBRE_CONNECTIONS` | `false`         | Let regular users add personal Calibre connections                  |
+| `CALIBRE_TIMEOUT_S`      | `30`                    | Timeout for requests to Calibre servers                             |
+| `ARTICLE_FETCH_TIMEOUT_S`| `20`                    | Timeout for fetching a web page                                     |
+| `ARTICLE_MAX_SIZE_MB`    | `10`                    | Largest page (or linked PDF/EPUB) fetched from a URL                |
+| `ARTICLE_FETCH_ALLOWLIST`| *(empty)*               | Private hosts/CIDRs article fetching may reach (blocked by default) |
+| `ARTICLE_KEEP_RAW_HTML`  | `false`                 | Keep the original HTML of saved articles (allows re-extraction)     |
+| `RENDERER_URL`           | *(empty)*               | Optional headless renderer, e.g. `http://renderer:3000`             |
 
 Logs are JSON lines on stdout (`docker compose logs -f app`). Passwords and session tokens are never logged.
 
@@ -180,6 +194,10 @@ docker compose up -d
 Database schema changes are applied automatically and safely at start-up (each migration runs in a
 transaction). All data lives in the `rsvp-data` volume, so it survives restarts and upgrades. Take a backup
 before upgrading.
+
+**From 1.0 to 1.1:** existing books are kept as they are (shown as *Uploaded*). To use Calibre connections with
+passwords, add `ENCRYPTION_KEY` to `.env` first (see [Calibre](#calibre)). Keep a copy of this key with your
+backups: without it, saved Calibre passwords can't be decrypted and must be entered again.
 
 ---
 
@@ -273,6 +291,86 @@ Scanned PDFs (images without a text layer) are shown as **No text layer (scanned
 
 ---
 
+## Calibre
+
+RSVP Reader talks to Calibre's **content server** (the one started by `calibre-server` or by Calibre's
+*Preferences → Sharing over the net*). calibre-web is a different app and is not supported.
+
+1. Set `ENCRYPTION_KEY` in `.env` (`openssl rand -base64 32`) and restart. Calibre passwords are stored
+   encrypted with it (AES-256-GCM) and are never sent back to the browser.
+2. Open **Calibre** in the header → **Add connection**: a name, the base URL, an optional username and password
+   (Basic and Digest authentication both work), the library ID if the server has several libraries, and
+   whether to verify the TLS certificate. **Test connection** tells you exactly what is wrong ("Invalid
+   credentials", "Not a Calibre server", "Cannot reach the server", TLS errors, timeouts).
+3. Browse or search the library (Calibre's own search syntax works, e.g. `author:tolkien`), and import single
+   books or a selection. EPUB is preferred over PDF; title, authors, series, description, language and cover
+   come from Calibre. Books already imported are marked **In library**; importing one again offers *Open
+   existing* or *Re-import*.
+
+Imports run as background jobs (at most three downloads per user at a time), keep going if you leave the page,
+and resume after a restart. Imported books carry a *From Calibre* label; **Check for updates** in the book's menu
+downloads a newer file when Calibre has one and keeps your position.
+
+**Who sees what.** Admins create *shared* connections and choose which users may use them (everyone or a list).
+Users see a shared connection's name, not its address or credentials. With
+`ALLOW_USER_CALIBRE_CONNECTIONS=true`, users can add *personal* connections only they can see. Private network
+addresses (e.g. `192.168.x.x`, `http://calibre:8080`) are allowed; loopback addresses are admin-only. Admins can
+import into another user's library (*Import into*); this is recorded in the audit log.
+
+**Progress back to Calibre (optional).** Create an integer custom column in Calibre (e.g. `#read_progress`, integers 0–100), then
+enter it under *Write reading progress to Calibre column* on the connection (admin only; the Calibre user needs write access). The reading
+percentage is written there a few seconds after you stop reading.
+
+**Calibre in the same Compose project:** see [`docs/docker-compose.calibre.yml`](docs/docker-compose.calibre.yml):
+
+```bash
+docker compose -f docker-compose.yml -f docs/docker-compose.calibre.yml up -d
+# base URL in RSVP Reader: http://calibre:8080
+```
+
+**Calibre elsewhere on your network:** use its address as the base URL, e.g. `http://192.168.1.20:8080` or
+`https://books.example.com`. For a server on the Docker host itself, use the host's LAN address (or
+`http://host.docker.internal:8080` with `extra_hosts: ["host.docker.internal:host-gateway"]` on the `app`
+service).
+
+---
+
+## Articles from the web
+
+Paste a link into **Add from URL** at the top of the library. RSVP Reader fetches the page, keeps the main text
+(headings, paragraphs, lists, quotes) and removes navigation, ads, cookie banners, share buttons, comments,
+"read more" lists and similar clutter. A preview shows the title, site, author, date, reading time and the
+start of the text; you can remove paragraphs before choosing **Save** or **Save & read now**. If a page can't
+be read (paywall, login, JavaScript-only), you can paste the text instead.
+
+- **Phone share menu:** install the app (PWA), then share a page to *RSVP Reader*.
+- **Bookmarklet:** *Settings → Articles* has a link to drag to your bookmarks bar.
+- Links to PDF or EPUB files are imported as books.
+- The same page is not saved twice (tracking parameters like `utm_*` are ignored); you can open the existing
+  copy or replace it.
+- Articles get an *Article* label and filters in the library, a **Read article** view of the cleaned text,
+  **Open original**, **Fetch again**, and **Archive** (optionally automatic when finished, in Settings).
+
+**Safety.** Only `http` and `https` URLs are fetched, with no cookies, a 20 s timeout, at most 5 redirects and a
+10 MB limit. Addresses on private, loopback and link-local networks (including cloud metadata addresses) are
+blocked after DNS resolution and on every redirect, so the feature can't be used to reach internal services.
+To allow a private site (e.g. a home wiki), add it to `ARTICLE_FETCH_ALLOWLIST`.
+
+**JavaScript-only pages (optional).** Some sites send an empty page and build it with JavaScript. An optional
+renderer with headless Chromium can handle those. It runs as a separate container (about 300–500 MB RAM) and
+is never part of the main image:
+
+```bash
+docker compose --profile renderer up -d --build
+# and in .env:
+RENDERER_URL=http://renderer:3000
+```
+
+The renderer has no published ports and shares an internal network only with the app. Every request the page
+makes goes through the same private-address checks as above.
+
+---
+
 ## Development
 
 Requires Node.js 24.7 or newer (uses the built-in `node:sqlite` and `crypto.argon2`).
@@ -293,6 +391,12 @@ TEST_DATABASE_URL=postgres://user:pw@localhost:5432/db npm test   # same, agains
 npm run build && npm run test:e2e   # end-to-end in headless Chromium (npx playwright install chromium)
 ```
 
+The article extraction tests (`test/extract.test.js`) run against `test/corpus/`: 20 pages modelled on common
+real-world templates (news sites, blogs, Medium/Substack-style, documentation, forums, wikis, several
+languages) with cookie banners, ads, share bars, related-article lists and comments. Each page lists the
+paragraphs a human would keep; the test checks that at least 95 % of them are kept and that almost no clutter
+gets through.
+
 Project layout:
 
 ```
@@ -300,5 +404,8 @@ server/            Fastify API, auth, processing (PDF/EPUB → tokens), DB layer
 web/               React front end (Vite); web/src/reader holds the RSVP engine
 web/src/i18n/      UI text (en.json) – add a language by adding a file with the same keys
 test/, test-e2e/   tests
-docs/              reverse proxy examples
+server/articles/   URL → article: fetching, SSRF checks, extraction and cleaning
+server/calibre/    Calibre content server client, connections and import jobs
+renderer/          optional headless renderer service (own image)
+docs/              reverse proxy and Calibre Compose examples
 ```

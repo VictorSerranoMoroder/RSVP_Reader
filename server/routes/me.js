@@ -28,7 +28,13 @@ export default async function meRoutes(app) {
     return {
       user: publicUser(req.user),
       storageUsedBytes: await storageUsed(db, req.user.id),
-      config: { minPasswordLength: config.minPasswordLength, maxUploadMb: config.maxUploadMb },
+      config: {
+        minPasswordLength: config.minPasswordLength,
+        maxUploadMb: config.maxUploadMb,
+        allowUserCalibreConnections: !!config.allowUserCalibreConnections,
+        rendererAvailable: !!config.rendererUrl,
+        version: '1.1',
+      },
     };
   });
 

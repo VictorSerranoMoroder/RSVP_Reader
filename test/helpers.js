@@ -30,7 +30,9 @@ export async function startServer(overrides = {}) {
     ...overrides,
   });
   process.env = prevEnv;
-  const app = await buildApp(config, { logger: false });
+  const { logger = false } = overrides;
+  delete config.logger;
+  const app = await buildApp(config, { logger });
   await app.listen({ port: 0, host: '127.0.0.1' });
   const { port } = app.server.address();
   return { app, base: `http://127.0.0.1:${port}`, dataDir, config };
@@ -96,4 +98,34 @@ export async function waitFor(fn, timeout = 30000) {
     if (Date.now() - start > timeout) throw new Error('timed out');
     await new Promise((r) => setTimeout(r, 100));
   }
+}
+
+export const ENCRYPTION_KEY = Buffer.alloc(32, 7).toString('base64');
+
+/** Sign in the first admin, change its password, and create alice and bob. */
+export async function setupUsers(srv) {
+  const admin = new Client(srv.base);
+  const alice = new Client(srv.base);
+  const bob = new Client(srv.base);
+  await admin.login('admin', ADMIN_PASSWORD);
+  await admin.patch('/api/me/password', { currentPassword: ADMIN_PASSWORD, newPassword: 'brand-new-admin-pass' });
+  const a = await admin.post('/api/admin/users', { username: 'alice', password: 'alice-password-1', mustChangePassword: false });
+  const b = await admin.post('/api/admin/users', { username: 'bob', password: 'bob-password-12', mustChangePassword: false });
+  await alice.login('alice', 'alice-password-1');
+  await bob.login('bob', 'bob-password-12');
+  return { admin, alice, bob, aliceId: a.data.id, bobId: b.data.id };
+}
+
+/** Wait until a library item is no longer processing. */
+export function waitReady(client, id) {
+  return waitFor(async () => {
+    const r = await client.get(`/api/books/${id}`);
+    return r.data.status !== 'processing' ? r.data : null;
+  });
+}
+
+/** Every token of a book, as text. */
+export async function bookText(client, id) {
+  const r = await client.get(`/api/books/${id}/content?from=0&count=5000`);
+  return r.data.tokens.map((t) => t[0]).join(' ');
 }

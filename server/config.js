@@ -56,6 +56,18 @@ export function loadConfig(overrides = {}) {
     loginMaxFailures: int('LOGIN_MAX_FAILURES', 5),
     staticDir: env('STATIC_DIR', path.resolve(import.meta.dirname, '../dist')),
     serveStatic: bool('SERVE_STATIC', true),
+    // v1.1: Calibre and URL articles.
+    encryptionKey: env('ENCRYPTION_KEY'),
+    allowUserCalibreConnections: bool('ALLOW_USER_CALIBRE_CONNECTIONS', true),
+    calibreTimeoutS: int('CALIBRE_TIMEOUT_S', 20),
+    articleFetchTimeoutS: int('ARTICLE_FETCH_TIMEOUT_S', 15),
+    articleMaxSizeMb: int('ARTICLE_MAX_SIZE_MB', 10),
+    articleFetchAllowlist: (env('ARTICLE_FETCH_ALLOWLIST', '') || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean),
+    articleKeepRawHtml: bool('ARTICLE_KEEP_RAW_HTML', false),
+    rendererUrl: env('RENDERER_URL', ''),
     ...overrides,
   };
   if (overrides.dataDir && !overrides.databaseUrl && !process.env.DATABASE_URL) {
@@ -65,5 +77,9 @@ export function loadConfig(overrides = {}) {
     throw new Error('SESSION_SECRET is required and must be at least 16 characters long');
   }
   if (cfg.minPasswordLength < 1) cfg.minPasswordLength = 1;
+  if (cfg.encryptionKey) {
+    const key = Buffer.from(cfg.encryptionKey, 'base64');
+    if (key.length !== 32) throw new Error('ENCRYPTION_KEY must be 32 bytes, base64-encoded (openssl rand -base64 32)');
+  }
   return cfg;
 }

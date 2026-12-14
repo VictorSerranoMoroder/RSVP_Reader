@@ -1,0 +1,13 @@
+{
+  "name": "rsvp-renderer",
+  "version": "1.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Optional headless-browser renderer for JavaScript-only pages (FR-ART-15)",
+  "scripts": {
+    "start": "node renderer/server.js"
+  },
+  "dependencies": {
+    "playwright-core": "^1.66.0"
+  }
+}

@@ -15,6 +15,10 @@ import authRoutes from './routes/auth.js';
 import meRoutes from './routes/me.js';
 import bookRoutes from './routes/books.js';
 import adminRoutes from './routes/admin.js';
+import calibreRoutes from './routes/calibre.js';
+import articleRoutes from './routes/articles.js';
+import { PreviewStore } from './articles/service.js';
+import { ImportJobs } from './calibre/service.js';
 
 const CSP = [
   "default-src 'self'",
@@ -66,6 +70,8 @@ export async function buildApp(config, { logger } = {}) {
   app.decorate('limiter', limiter);
   app.decorate('storage', storage);
   app.decorate('queue', queue);
+  app.decorate('previews', new PreviewStore());
+  app.decorate('importJobs', new ImportJobs(app));
   app.decorateRequest('user', null);
   app.decorateRequest('sessionId', null);
 
@@ -164,6 +170,23 @@ export async function buildApp(config, { logger } = {}) {
   await app.register(meRoutes);
   await app.register(bookRoutes);
   await app.register(adminRoutes);
+  await app.register(calibreRoutes);
+  await app.register(articleRoutes);
+
+  // PWA Web Share Target (FR-ART-02) and bookmarklet (FR-ART-03): open the
+  // Add-from-URL preview in the app. Android often puts the link in "text".
+  app.get('/share-target', async (req, reply) => {
+    const q = req.query || {};
+    const pick = (v) => (typeof v === 'string' ? v : '');
+    let url = pick(q.url).trim();
+    if (!/^https?:\/\//i.test(url)) {
+      const m = /https?:\/\/[^\s<>"]+/i.exec(`${pick(q.text)} ${pick(q.title)}`);
+      url = m ? m[0] : url;
+    }
+    const params = new URLSearchParams();
+    if (url) params.set('url', url.slice(0, 4000));
+    return reply.redirect(`/add?${params.toString()}`, 303);
+  });
 
   // Single-page app and static assets.
   const indexFile = path.join(config.staticDir, 'index.html');
@@ -201,6 +224,8 @@ export async function buildApp(config, { logger } = {}) {
 
   app.addHook('onClose', async () => {
     queue.stop();
+    app.previews.stop();
+    app.importJobs.stop();
     limiter.stop();
     clearInterval(purgeTimer);
     await db.close();
@@ -210,5 +235,6 @@ export async function buildApp(config, { logger } = {}) {
   purgeTimer.unref();
 
   await queue.resume();
+  await app.importJobs.resume();
   return app;
 }

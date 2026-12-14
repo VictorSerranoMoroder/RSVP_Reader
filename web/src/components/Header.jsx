@@ -20,7 +20,8 @@ export default function Header({ path }) {
   }, []);
 
   const links = [
-    { to: '/', label: t('nav.library'), icon: 'book', active: path === '/' || path === '/library' },
+    { to: '/', label: t('nav.library'), icon: 'book', active: path === '/' || path === '/library' || path === '/add' || path.startsWith('/article/') },
+    { to: '/calibre', label: t('nav.calibre'), icon: 'server', active: path === '/calibre' },
     { to: '/settings', label: t('nav.settings'), icon: 'settings', active: path === '/settings' },
   ];
   if (user.role === 'admin') {

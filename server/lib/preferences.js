@@ -42,6 +42,10 @@ export const PREF_SCHEMA = {
   hapticJumps: bool(false),
   libraryView: oneOf(['grid', 'list'], 'grid'),
   librarySort: oneOf(['recent', 'added', 'title', 'author', 'progress'], 'recent'),
+  // v1.1 articles (FR-ART-24, FR-ART-25, FR-ART-35)
+  articleKeepCaptions: bool(false),
+  articleRemoveEmoji: bool(false),
+  autoArchiveArticles: bool(false),
 };
 
 function defaultsOf(schema) {

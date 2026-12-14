@@ -1,5 +1,5 @@
 // Service worker: offline app shell (NFR-UX-05). API requests are never cached.
-const VERSION = 'rsvp-shell-v1';
+const VERSION = 'rsvp-shell-v2';
 const SHELL = ['/', '/theme-init.js', '/manifest.webmanifest', '/icons/icon.svg', '/icons/icon-192.png', '/icons/icon-512.png'];
 
 self.addEventListener('install', (event) => {

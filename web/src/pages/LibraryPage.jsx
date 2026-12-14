@@ -9,6 +9,7 @@ import BookCover from '../components/BookCover.jsx';
 import EditBookDialog from '../components/EditBookDialog.jsx';
 import { ConfirmDialog } from '../components/Modal.jsx';
 import { useUploads, UploadList, DropZone } from '../components/Uploads.jsx';
+import ArticlePreviewDialog, { AddFromUrl } from '../components/ArticlePreviewDialog.jsx';
 
 const SORTS = {
   recent: (a, b) => (b.progress?.updatedAt ?? 0) - (a.progress?.updatedAt ?? 0) || b.createdAt - a.createdAt,
@@ -21,13 +22,16 @@ const SORTS = {
   progress: (a, b) => (b.progress?.percent ?? 0) - (a.progress?.percent ?? 0),
 };
 
+const sourceGroup = (b) => (b.sourceType === 'url' || b.sourceType === 'paste' ? 'web' : b.sourceType || 'upload');
+const originalUrl = (b) => b.source?.canonicalUrl || b.source?.originalUrl || null;
+
 const readingState = (b) => (b.progress?.finished ? 'finished' : b.progress && b.progress.wordIndex > 0 ? 'reading' : 'unread');
 
 /**
  * The library (FR-LIB-*). With `adminUserId`, an admin manages another user's
  * library (FR-ADM-06/07).
  */
-export default function LibraryPage({ adminUserId }) {
+export default function LibraryPage({ adminUserId, initialUrl }) {
   const { me } = useAuth();
   const { prefs, setPrefs } = usePrefs();
   const toast = useToast();
@@ -40,6 +44,10 @@ export default function LibraryPage({ adminUserId }) {
   const [editing, setEditing] = useState(null);
   const [confirm, setConfirm] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [itemType, setItemType] = useState('all');
+  const [source, setSource] = useState('all');
+  const [showArchived, setShowArchived] = useState(false);
+  const [articleReq, setArticleReq] = useState(initialUrl ? { url: initialUrl } : null);
   const admin = !!adminUserId;
   const view = prefs.libraryView;
   const sort = prefs.librarySort;
@@ -85,8 +93,14 @@ export default function LibraryPage({ adminUserId }) {
       .filter((b) => !q || b.title.toLowerCase().includes(q) || (b.author || '').toLowerCase().includes(q))
       .filter((b) => status === 'all' || readingState(b) === status)
       .filter((b) => !tag || (b.tags || []).includes(tag))
+      .filter((b) => itemType === 'all' || b.itemType === itemType)
+      .filter((b) => source === 'all' || sourceGroup(b) === source)
+      .filter((b) => (showArchived ? b.archived : !b.archived))
       .sort(SORTS[sort] || SORTS.recent);
-  }, [books, query, status, tag, sort]);
+  }, [books, query, status, tag, sort, itemType, source, showArchived]);
+  const hasArchived = books?.some((b) => b.archived);
+  const hasArticles = books?.some((b) => b.itemType === 'article');
+  const hasOtherSources = books?.some((b) => sourceGroup(b) !== 'upload');
 
   const replaceBook = (b) => setBooks((bs) => bs.map((x) => (x.id === b.id ? { ...x, ...b, progress: admin ? x.progress : b.progress } : x)));
 
@@ -103,12 +117,40 @@ export default function LibraryPage({ adminUserId }) {
     }
   }
 
+  const refresh = async (b) => {
+    try {
+      const r = await api(`/api/books/${b.id}/refresh`, { method: 'POST', body: {} });
+      toast(r.updated ? t('library.updated') : t('library.upToDate'));
+      if (r.updated) load();
+    } catch (e) {
+      toast(errorText(e), { type: 'error' });
+    }
+  };
+
+  const setArchived = async (b, archived) => {
+    try {
+      const updated = await api(`/api/books/${b.id}`, { method: 'PATCH', body: { archived } });
+      replaceBook(updated);
+      toast(archived ? t('library.archivedToast') : t('library.unarchivedToast'));
+    } catch (e) {
+      toast(errorText(e), { type: 'error' });
+    }
+  };
+
   const actions = (b) => {
     const open = b.status === 'ready' && !admin;
+    const isArticle = b.itemType === 'article';
+    const url = originalUrl(b);
     return [
       open && { label: b.progress ? t('library.continue') : t('library.read'), icon: 'play', onSelect: () => navigate(`/read/${b.id}`) },
+      isArticle && b.status === 'ready' && { label: t('library.readArticle'), icon: 'article', onSelect: () => navigate(`/article/${b.id}`) },
+      url && { label: t('library.openOriginal'), icon: 'external', href: url, external: true },
+      b.sourceType === 'calibre' && b.status !== 'processing' && { label: t('library.checkUpdates'), icon: 'refresh', onSelect: () => refresh(b) },
+      b.sourceType === 'url' && b.status !== 'processing' && { label: t('library.fetchAgain'), icon: 'refresh', onSelect: () => refresh(b) },
+      !admin && !b.archived && { label: t('library.archive'), icon: 'archive', onSelect: () => setArchived(b, true) },
+      !admin && b.archived && { label: t('library.unarchive'), icon: 'archive', onSelect: () => setArchived(b, false) },
       { label: t('library.editDetails'), icon: 'edit', onSelect: () => setEditing(b) },
-      { label: t('library.download'), icon: 'download', href: `/api/books/${b.id}/file`, download: b.originalFilename },
+      !isArticle && { label: t('library.download'), icon: 'download', href: `/api/books/${b.id}/file`, download: b.originalFilename },
       !admin &&
         b.status === 'ready' &&
         !b.progress?.finished && {
@@ -158,7 +200,7 @@ export default function LibraryPage({ adminUserId }) {
         danger: true,
         onSelect: () =>
           setConfirm({
-            title: t('library.deleteConfirmTitle'),
+            title: isArticle ? t('library.deleteItemTitle') : t('library.deleteConfirmTitle'),
             text: t('library.deleteConfirmText', { title: b.title }),
             label: t('app.delete'),
             action: async () => {
@@ -192,8 +234,22 @@ export default function LibraryPage({ adminUserId }) {
         </div>
       </div>
 
-      <DropZone onFiles={uploads.add} />
+      <div className="add-row">
+        <DropZone onFiles={uploads.add} />
+        <div className="add-side">
+          <AddFromUrl onSubmit={(url) => setArticleReq({ url })} onPaste={() => setArticleReq({ paste: true })} />
+          <Link to={admin ? `/calibre?for=${adminUserId}` : '/calibre'} className="btn btn-ghost add-calibre">
+            <Icon name="server" size={18} /> {t('library.importCalibre')}
+          </Link>
+        </div>
+      </div>
       <UploadList items={uploads.items} onClear={uploads.clearFinished} />
+      <ArticlePreviewDialog
+        request={articleReq}
+        targetUser={admin ? owner : null}
+        onClose={() => setArticleReq(null)}
+        onSaved={() => load()}
+      />
 
       {books && books.length > 0 && (
         <div className="toolbar" role="search">
@@ -216,6 +272,27 @@ export default function LibraryPage({ adminUserId }) {
               <option value="finished">{t('library.filterFinished')}</option>
             </select>
           </label>
+          {hasArticles && (
+            <select value={itemType} onChange={(e) => setItemType(e.target.value)} aria-label={t('library.typeFilter')}>
+              <option value="all">{t('library.typeAll')}</option>
+              <option value="book">{t('library.typeBooks')}</option>
+              <option value="article">{t('library.typeArticles')}</option>
+            </select>
+          )}
+          {hasOtherSources && (
+            <select value={source} onChange={(e) => setSource(e.target.value)} aria-label={t('library.sourceFilter')}>
+              <option value="all">{t('library.sourceAll')}</option>
+              <option value="upload">{t('library.sourceUpload')}</option>
+              <option value="calibre">{t('library.sourceCalibre')}</option>
+              <option value="web">{t('library.sourceWeb')}</option>
+            </select>
+          )}
+          {(hasArchived || showArchived) && (
+            <label className="check inline-check">
+              <input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} />
+              {t('library.showArchived')}
+            </label>
+          )}
           {allTags.length > 0 && (
             <select value={tag} onChange={(e) => setTag(e.target.value)} aria-label={t('library.tag')}>
               <option value="">{t('library.allTags')}</option>
@@ -306,6 +383,21 @@ export default function LibraryPage({ adminUserId }) {
   );
 }
 
+function ItemLabels({ book: b }) {
+  const src = b.sourceType && b.sourceType !== 'upload' ? t(`library.source.${b.sourceType}`) : null;
+  // Without an author, the site name is already shown in the author line.
+  const site = b.itemType === 'article' && b.author ? b.source?.siteName : null;
+  return (
+    <p className="item-labels small">
+      {b.itemType === 'article' && <span className="badge badge-article">{t('library.articleLabel')}</span>}
+      {src && <span className="badge badge-source">{src}</span>}
+      {b.archived && <span className="badge">{t('library.archived')}</span>}
+      {site && <span className="muted item-site">{site}</span>}
+      {b.series && <span className="muted">{t('library.series', { series: b.series, index: b.seriesIndex ?? '' })}</span>}
+    </p>
+  );
+}
+
 function BookItem({ book: b, view, admin, actions }) {
   const ready = b.status === 'ready';
   const pct = b.progress ? Math.round(b.progress.percent) : 0;
@@ -340,7 +432,8 @@ function BookItem({ book: b, view, admin, actions }) {
           </div>
           <div className="book-meta">
             <h3 className="book-title">{Title}</h3>
-            <p className="book-author muted">{b.author || t('library.unknownAuthor')}</p>
+            <p className="book-author muted">{b.author || (b.itemType === 'article' ? b.source?.siteName : null) || t('library.unknownAuthor')}</p>
+            <ItemLabels book={b} />
             {ready && <ProgressLine book={b} pct={pct} text={progressText} />}
             {b.status === 'no_text' && <p className="small muted">{t('library.noTextHelp')}</p>}
             {b.status === 'failed' && b.errorMessage && <p className="small error-text">{b.errorMessage}</p>}
@@ -352,7 +445,8 @@ function BookItem({ book: b, view, admin, actions }) {
           <BookCover book={b} className="cover-sm" />
           <div className="book-meta">
             <h3 className="book-title">{Title}</h3>
-            <p className="book-author muted">{b.author || t('library.unknownAuthor')}</p>
+            <p className="book-author muted">{b.author || (b.itemType === 'article' ? b.source?.siteName : null) || t('library.unknownAuthor')}</p>
+            <ItemLabels book={b} />
             {statusLabel && <span className={`badge badge-inline badge-${b.status}`}>{statusLabel}</span>}
             {b.status === 'failed' && b.errorMessage && <p className="small error-text">{b.errorMessage}</p>}
           </div>

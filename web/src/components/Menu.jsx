@@ -61,7 +61,15 @@ export default function Menu({ label, items, icon = 'more', className = '' }) {
           {visible.map((it) => (
             <li key={it.label} role="none">
               {it.href ? (
-                <a role="menuitem" href={it.href} download={it.download} className="menu-item" onClick={() => setOpen(false)}>
+                <a
+                  role="menuitem"
+                  href={it.href}
+                  download={it.download}
+                  target={it.external ? '_blank' : undefined}
+                  rel={it.external ? 'noopener noreferrer' : undefined}
+                  className="menu-item"
+                  onClick={() => setOpen(false)}
+                >
                   {it.icon && <Icon name={it.icon} size={18} />}
                   {it.label}
                 </a>
